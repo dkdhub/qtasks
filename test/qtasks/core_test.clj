@@ -1,7 +1,11 @@
 (ns qtasks.core-test
   (:require [clojure.test :refer :all]
             [qtasks.core :as qtasks]
-            [qtasks.test-utils :refer [async-res with-scheduler *scheduler*]]))
+            [qtasks.impl.core]
+            [qtasks.test-utils :refer [async-res with-scheduler *scheduler*]])
+  (:import (org.quartz SchedulerException)
+           (org.quartz.spi TriggerFiredBundle)
+           (org.quartz.impl.matchers AndMatcher EverythingMatcher OrMatcher)))
 
 (qtasks/defjob simple-job
                [scheduler first-name last-name]
@@ -72,3 +76,73 @@
       (let [res (async-res listener)
             job-result (.getResult res)]
         (is (:qtasks/listeners job-result))))))
+
+(deftest make-job-options-test
+  (testing "durably and recovery flags"
+    (let [job (qtasks/make-job {:ns "a" :name "b" :durably true :recovery true})]
+      (is (true? (.isDurable job)))
+      (is (true? (.requestsRecovery job)))))
+  (testing "flags are off by default"
+    (let [job (qtasks/make-job {:ns "a" :name "b"})]
+      (is (false? (.isDurable job)))
+      (is (false? (.requestsRecovery job))))))
+
+(deftest make-trigger-options-test
+  (testing "cron map without misfire handling"
+    (is (= "0 0 3 * * ?"
+           (.getCronExpression (qtasks/make-trigger {:cron {:expression "0 0 3 * * ?"}})))))
+  (testing "cron map with misfire handling"
+    (is (some? (qtasks/make-trigger {:cron {:expression       "0 0 3 * * ?"
+                                            :misfire-handling :do-nothing}}))))
+  (testing "calendar"
+    (is (= "holidays"
+           (.getCalendarName (qtasks/make-trigger {:modified-by-calendars ["holidays"]
+                                                   :priority              3}))))))
+
+(deftest matcher-test
+  (testing "everything, in both spellings"
+    (is (instance? EverythingMatcher (qtasks/matcher {:everything true})))
+    (is (instance? EverythingMatcher (qtasks/matcher :everything))))
+  (testing "and/or with more than two operands"
+    (let [specs [{:name [:contains "a"]} {:name [:contains "b"]} {:name [:contains "c"]}]
+          abc (qtasks/job-key "abc")
+          ab (qtasks/job-key "ab")]
+      (is (instance? AndMatcher (qtasks/matcher {:and specs})))
+      (is (true? (.isMatch (qtasks/matcher {:and specs}) abc)))
+      (is (false? (.isMatch (qtasks/matcher {:and specs}) ab)))
+      (is (instance? OrMatcher (qtasks/matcher {:or specs})))
+      (is (true? (.isMatch (qtasks/matcher {:or specs}) ab)))))
+  (testing "scope is kept inside combinators"
+    (is (true? (.isMatch (qtasks/matcher {:not {:key ["g" "n"]}} :job)
+                         (qtasks/job-key "g" "other")))))
+  (testing "docstring"
+    (is (string? (:doc (meta #'qtasks/matcher))))))
+
+(deftest default-scheduler-test
+  (testing "scheduler can be created without any properties"
+    (let [scheduler (qtasks/start (qtasks/make-scheduler))]
+      (try
+        (is (.isStarted (:qtasks/quartz scheduler)))
+        (finally (qtasks/stop scheduler))))))
+
+(deftest job-factory-test
+  (testing "job namespace is loaded on demand"
+    (remove-ns 'qtasks.lazy-job)
+    (dosync (alter @#'clojure.core/*loaded-libs* disj 'qtasks.lazy-job))
+    (let [listener (qtasks/add-listener *scheduler*
+                                        {:key ["test-suite" "task-lazy"]} :was-executed)]
+      (.scheduleJob (:qtasks/quartz *scheduler*)
+                    (qtasks/make-job {:ns "qtasks.lazy-job" :name "lazy-job"
+                                      :identity "task-lazy" :group "test-suite"
+                                      :arguments [41]})
+                    #{(qtasks/make-trigger {})} false)
+      (is (= 42 (.getResult (async-res listener))))))
+  (testing "unresolvable job keeps the cause"
+    (let [factory (qtasks.impl.core/make-job-factory *scheduler*)
+          job (qtasks/make-job {:ns "no.such.ns" :name "f"})
+          bundle (TriggerFiredBundle. job (qtasks/make-trigger {}) nil false
+                                      nil nil nil nil)
+          e (try (.newJob factory bundle nil) nil
+                 (catch SchedulerException e e))]
+      (is (some? e))
+      (is (some? (.getCause e))))))

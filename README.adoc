@@ -14,7 +14,6 @@ There are a few Clojure libraries for working with Quartz, but each one has a fa
 * Jobs are usual vars with function
 * Stateful jobs
 * No magic
-* `component` support out of the box
 * Quartz' Listeners support via core.async channels
 
 == Usage
@@ -30,9 +29,8 @@ Basic config (see https://www.quartz-scheduler.org/documentation/quartz-2.3.0/co
  :plugin.triggHistory.class "org.quartz.plugins.history.LoggingTriggerHistoryPlugin"
  :plugin.jobHistory.class "org.quartz.plugins.history.LoggingJobHistoryPlugin"})
 
-;; Scheduler supports component/Lifecycle protocol and clojure.lang.Associative
-;; (its Clojure record), so you can simply drop it into your system map.
-;; Or use some other DI system.
+;; Scheduler is a plain Clojure record with start/stop functions, so it is easy
+;; to wrap into component, mount, integrant or any other DI system.
 
 (def sched (-> (qtasks/make-scheduler props) (qtasks/start)))
 ----

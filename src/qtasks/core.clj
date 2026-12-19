@@ -28,8 +28,8 @@
         group (.withIdentity identity group)
         (not group) (.withIdentity identity)
         desc (.withDescription desc)
-        durably (.withDurably)
-        recovery (.withRecovery))
+        durably (.storeDurably)
+        recovery (.requestRecovery))
       (.build)))
 
 (defn prepare-simple
@@ -68,7 +68,9 @@
                     :fire-and-process
                     (.withMisfireHandlingInstructionFireAndProceed schedule)
                     :ignore-misfires
-                    (.withMisfireHandlingInstructionIgnoreMisfires schedule)))
+                    (.withMisfireHandlingInstructionIgnoreMisfires schedule)
+                    nil
+                    schedule))
             (?> (:time-zone options)
                 (.inTimeZone (:time-zone options))))
         (CronScheduleBuilder/cronSchedule options))))
@@ -100,8 +102,8 @@
         end-at (.endAt end-at)
         start-now (.startNow)
         modified-by-calendars (as-> trigger
-                                    (doseq [c modified-by-calendars]
-                                      (.modifiedByCalendar trigger c)))
+                                    (reduce #(.modifiedByCalendar ^TriggerBuilder %1 ^String %2)
+                                            trigger modified-by-calendars))
         priority (.withPriority priority)
         job-data (.usingJobData (JobDataMap. job-data))
         simple (.withSchedule (prepare-simple simple))
@@ -175,7 +177,7 @@
    (let [n (get options :name (impl/uuid))
          factory (StdSchedulerFactory.
                    ^Properties
-                   (->> (assoc properties
+                   (->> (assoc (merge {:threadPool.threadCount 10} properties)
                           :scheduler.instanceName n)
                         (map-keys #(str "org.quartz." (name %)))
                         (impl/map->properties)))
@@ -189,7 +191,6 @@
 
 ;; TODO should be extendable
 (defn matcher
-  [spec & [scope]]
   "Constructor of Quartz matchers. Can be used in Liteners, for example.
 
   Supported matchers:
@@ -209,10 +210,11 @@
   {:not matcher}
 
    :contains in :name and :group matchers also can be :equals, :ends-with and :starts-with "
+  [spec & [scope]]
   (cond
-    (:and spec) (reduce #(AndMatcher/and (matcher %1) (matcher %2)) (:and spec))
-    (:or spec) (reduce #(OrMatcher/or (matcher %1) (matcher %2)) (:or spec))
-    (:not spec) (NotMatcher/not (matcher (:not spec)))
+    (:and spec) (reduce #(AndMatcher/and %1 %2) (map #(matcher % scope) (:and spec)))
+    (:or spec) (reduce #(OrMatcher/or %1 %2) (map #(matcher % scope) (:or spec)))
+    (:not spec) (NotMatcher/not (matcher (:not spec) scope))
     (:group spec) (let [s (second (:group spec))]
                     (case (first (:group spec))
                       :contains (GroupMatcher/groupContains s)
@@ -229,7 +231,7 @@
                                         :job (apply job-key (:key spec))
                                         :trigger (apply trigger-key (:key spec))
                                         (Key. (second (:key spec)) (first (:key spec)))))
-    (= :everything spec) (EverythingMatcher/allJobs)))
+    (or (= :everything spec) (:everything spec)) (EverythingMatcher/allJobs)))
 
 (defn add-listener
   "Registers a Quartz listener and returns a core.async channel with events from the

@@ -21,8 +21,8 @@
             class (.getJobClass detail)
             sym (symbol (get data-map "ns") (get data-map "name"))]
         (try
-          (let [var (resolve sym)
+          (let [var (requiring-resolve sym)
                 ctor (.getDeclaredConstructor class (into-array [Object Object]))]
             (.newInstance ctor (into-array Object [@var scheduler])))
-          (catch Exception _
-            (throw (SchedulerException. (format "Problem resolving symbol '%s'" sym)))))))))
+          (catch Exception e
+            (throw (SchedulerException. (format "Problem resolving symbol '%s'" sym) e))))))))
