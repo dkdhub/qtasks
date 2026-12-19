@@ -4,5 +4,5 @@
             :javac-options     ["-source" "9" "-target" "9" "-g:none"]
             :jar-exclusions    [#"\.java"]}
 
- :dev      {:dependencies        [[org.clojure/clojure "1.11.1"]]
+ :dev      {:dependencies        [[org.clojure/clojure "1.12.8"]]
             :java-source-paths   ["java"]}}
