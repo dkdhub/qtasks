@@ -8,18 +8,18 @@
            (org.quartz.impl.matchers AndMatcher EverythingMatcher OrMatcher)))
 
 (qtasks/defjob simple-job
-               [scheduler first-name last-name]
-               nil)
+  [scheduler first-name last-name]
+  nil)
 
 (qtasks/defjob stateful-job
-               [scheduler state]
-               (str state "(.)"))
+  [scheduler state]
+  (str state "(.)"))
 
 (qtasks/defjob check-listeners-job
-               [scheduler]
-               (.setResult
-                 (:qtasks/execution-context scheduler)
-                 (set (keys scheduler))))
+  [scheduler]
+  (.setResult
+   (:qtasks/execution-context scheduler)
+   (set (keys scheduler))))
 
 (use-fixtures :each with-scheduler)
 

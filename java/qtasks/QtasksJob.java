@@ -12,6 +12,7 @@ import clojure.java.api.Clojure;
 public class QtasksJob implements Job {
     private final IFn f;
     private IPersistentMap scheduler;
+
     public QtasksJob(Object f, Object scheduler) {
         this.f = (IFn) f;
         this.scheduler = (IPersistentMap) scheduler;

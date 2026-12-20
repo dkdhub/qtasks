@@ -19,8 +19,8 @@ There are a few Clojure libraries for working with Quartz, but each one has a fa
 == Usage
 
 Basic config (see https://www.quartz-scheduler.org/documentation/quartz-2.3.0/configuration/[Quartz Configuration Reference]):
-[source,clojure]
 
+[source,clojure]
 ----
 (require '[qtasks.core :as qtasks])
 
@@ -88,6 +88,59 @@ Define simple or cron trigger via map:
 (qtasks/delete-job sched "eternal job")
 ----
 
+=== Thread pool
+
+The library ships its own implementation of Quartz' `org.quartz.spi.ThreadPool` – `qtasks.QtasksThreadPool`.
+It is a fixed-size pool: all worker threads are created when the scheduler is initialized, and the pool neither grows nor shrinks afterwards.
+When every worker is busy, Quartz waits for a free one instead of spawning extra threads.
+
+Select it with the `:threadPool.class` property:
+
+[source,clojure]
+----
+(def sched (-> (qtasks/make-scheduler {:threadPool.class       "qtasks.QtasksThreadPool"
+                                       :threadPool.threadCount 2})
+               (qtasks/start)))
+----
+
+Supported properties (all prefixed with `:threadPool.`):
+
+[cols="3,1,4"]
+|===
+|Property |Default |Meaning
+
+|`threadCount`
+|10
+|Number of worker threads, must be greater than 0. The default comes from `make-scheduler`.
+
+|`threadPriority`
+|5
+|Priority of worker threads, from 1 to 9.
+
+|`threadNamePrefix`
+|`<scheduler name>_Worker`
+|Worker threads are named `<prefix>-<n>`.
+
+|`threadsInheritContextClassLoaderOfInitializingThread`
+|false
+|Workers use the context class loader of the thread that initialized the scheduler.
+
+|`threadsInheritGroupOfInitializingThread`
+|true
+|Workers are created in the thread group of the initializing thread; otherwise in a dedicated `<scheduler name>-QtasksThreadPool` group under the `main` thread group, or under the root group when the initializing thread does not belong to `main`.
+|===
+
+Worker threads are regular (non-daemon) threads, so call `qtasks/stop` to let the JVM exit.
+
+Shutdown behaviour:
+
+* `stop` waits for running jobs to complete before the workers are terminated.
+* A job that was already handed to a worker is always executed, even if shutdown starts before the worker picks it up.
+* A job handed over while the pool is shutting down runs in one extra thread named `WorkerThread-LastJob`.
+* `stop` may be called from inside a job: the pool waits for all the other running jobs, and the calling worker terminates as soon as its own job returns.
+
+If you use the pool directly, without a scheduler: `runInThread` returns `false` for a `nil` runnable and for a pool that was not initialized.
+
 === Persistent JobStore
 
 Configure Quartz for your store.
@@ -152,6 +205,4 @@ You can define listeners of some events with core.async channels.
 
 == License
 
-Copyright © 2018-2022 Fern Flower Lab LP
-
-Distributed under the MIT License for OSS projects, and DKD/DKDHUB Basic Proprietary License for any of commercial use.
+MIT

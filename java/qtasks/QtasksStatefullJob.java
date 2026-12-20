@@ -16,6 +16,7 @@ import clojure.java.api.Clojure;
 public class QtasksStatefullJob implements Job {
     private final IFn f;
     private final IPersistentMap scheduler;
+
     public QtasksStatefullJob(Object f, Object scheduler) {
         this.f = (IFn) f;
         this.scheduler = (IPersistentMap) scheduler;

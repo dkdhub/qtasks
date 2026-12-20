@@ -1,0 +1,20 @@
+# Editor defaults for the project.
+# Clojure sources are formatted with cljfmt: lein fmt / lein fmt-check
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+
+[*.{clj,cljc,cljs,edn}]
+indent_size = 2
+
+[*.java]
+indent_size = 4
+ij_continuation_indent_size = 8
+
+[*.adoc]
+indent_size = 2

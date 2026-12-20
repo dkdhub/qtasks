@@ -2,13 +2,12 @@
   (:require [qtasks.core :as qtasks]
             [clojure.core.async :as async]))
 
-
 (defn async-res
   ([ch] (async-res ch 5))
   ([ch seconds]
-     (async/alt!!
-       (async/timeout (* seconds 1000)) (throw (Exception. "Timeout"))
-       ch ([v ch] v))))
+   (async/alt!!
+     (async/timeout (* seconds 1000)) (throw (Exception. "Timeout"))
+     ch ([v ch] v))))
 
 (def ^:dynamic *scheduler*)
 

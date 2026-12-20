@@ -25,7 +25,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * The pool has a fixed number of <code>Thread</code>s, and does not grow or
  * shrink based on demand.
  * </p>
-
  */
 public class QtasksThreadPool implements ThreadPool {
 
@@ -87,12 +86,9 @@ public class QtasksThreadPool implements ThreadPool {
      * of <code>Thread</code> s that have the given priority.
      * </p>
      *
-     * @param threadCount
-     *          the number of worker <code>Threads</code> in the pool, must
-     *          be > 0.
-     * @param threadPriority
-     *          the thread priority for the worker threads.
-     *
+     * @param threadCount    the number of worker <code>Threads</code> in the pool, must
+     *                       be > 0.
+     * @param threadPriority the thread priority for the worker threads.
      * @see java.lang.Thread
      */
     public QtasksThreadPool(int threadCount, int threadPriority) {
@@ -164,16 +160,15 @@ public class QtasksThreadPool implements ThreadPool {
 
     /**
      * @return Returns the
-     *         threadsInheritContextClassLoaderOfInitializingThread.
+     * threadsInheritContextClassLoaderOfInitializingThread.
      */
     public boolean isThreadsInheritContextClassLoaderOfInitializingThread() {
         return inheritLoader;
     }
 
     /**
-     * @param inheritLoader
-     *          The threadsInheritContextClassLoaderOfInitializingThread to
-     *          set.
+     * @param inheritLoader The threadsInheritContextClassLoaderOfInitializingThread to
+     *                      set.
      */
     public void setThreadsInheritContextClassLoaderOfInitializingThread(
             boolean inheritLoader) {
@@ -198,7 +193,7 @@ public class QtasksThreadPool implements ThreadPool {
 
     public void initialize() throws SchedulerConfigException {
 
-        if(workers != null && workers.size() > 0) // already initialized...
+        if (workers != null && workers.size() > 0) // already initialized...
             return;
 
         if (count <= 0) {
@@ -210,15 +205,14 @@ public class QtasksThreadPool implements ThreadPool {
                     "Thread priority must be > 0 and <= 9");
         }
 
-        if(isThreadsInheritGroupOfInitializingThread()) {
+        if (isThreadsInheritGroupOfInitializingThread()) {
             threadGroup = Thread.currentThread().getThreadGroup();
         } else {
-            // follow the threadGroup tree to the root thread group.
-            threadGroup = Thread.currentThread().getThreadGroup();
-            ThreadGroup parent = threadGroup;
-            while ( !parent.getName().equals("main") ) {
-                threadGroup = parent;
-                parent = threadGroup.getParent();
+            // follow the threadGroup tree up to the "main" thread group, or
+            // to the root one when the caller does not live under "main".
+            ThreadGroup parent = Thread.currentThread().getThreadGroup();
+            while (!parent.getName().equals("main") && parent.getParent() != null) {
+                parent = parent.getParent();
             }
             threadGroup = new ThreadGroup(parent, schedulerInstanceName + "-QtasksThreadPool");
         }
@@ -231,15 +225,17 @@ public class QtasksThreadPool implements ThreadPool {
         }
 
         // create the worker threads and start them
-        for (WorkerThread wt : createWorkerThreads(count)) {
-            wt.start();
-            availWorkers.add(wt);
+        synchronized (nextRunnableLock) {
+            for (WorkerThread wt : createWorkerThreads(count)) {
+                wt.start();
+                availWorkers.add(wt);
+            }
         }
     }
 
     protected List<WorkerThread> createWorkerThreads(int createCount) {
         workers = new LinkedList<>();
-        for (int i = 1; i<= createCount; ++i) {
+        for (int i = 1; i <= createCount; ++i) {
             String threadPrefix = getThreadNamePrefix();
             if (threadPrefix == null) {
                 threadPrefix = schedulerInstanceName + "_Worker";
@@ -278,15 +274,23 @@ public class QtasksThreadPool implements ThreadPool {
      * <p>
      * Jobs currently in progress will complete.
      * </p>
+     *
+     * <p>
+     * When called from one of the pool's own worker threads (i.e. from inside
+     * a job), the calling worker is not waited for: it terminates as soon as
+     * its job returns.
+     * </p>
      */
     public void shutdown(boolean waitForJobsToComplete) {
+
+        final Thread self = Thread.currentThread();
 
         synchronized (nextRunnableLock) {
             getLog().debug("Shutting down threadpool...");
 
             isShutdown = true;
 
-            if(workers == null) // case where the pool wasn't even initialize()ed
+            if (workers == null) // case where the pool wasn't even initialize()ed
                 return;
 
             // signal each worker thread to shut down
@@ -305,17 +309,17 @@ public class QtasksThreadPool implements ThreadPool {
                 boolean interrupted = false;
                 try {
                     // wait for hand-off in runInThread to complete...
-                    while(handoffPending) {
+                    while (handoffPending) {
                         try {
                             nextRunnableLock.wait(100);
-                        } catch(InterruptedException e) {
+                        } catch (InterruptedException e) {
                             interrupted = true;
                         }
                     }
 
                     // Wait until all worker threads are shut down
-                    while (busyWorkers.size() > 0) {
-                        WorkerThread wt = (WorkerThread) busyWorkers.getFirst();
+                    WorkerThread wt;
+                    while ((wt = firstBusyWorkerOtherThan(self)) != null) {
                         try {
                             getLog().debug(
                                     "Waiting for thread " + wt.getName()
@@ -330,8 +334,12 @@ public class QtasksThreadPool implements ThreadPool {
                     }
 
                     Iterator<WorkerThread> workerThreads = workers.iterator();
-                    while(workerThreads.hasNext()) {
-                        WorkerThread wt = workerThreads.next();
+                    while (workerThreads.hasNext()) {
+                        wt = workerThreads.next();
+                        if (wt == self) {
+                            // cannot join itself
+                            continue;
+                        }
                         try {
                             wt.join();
                             workerThreads.remove();
@@ -351,6 +359,15 @@ public class QtasksThreadPool implements ThreadPool {
         }
     }
 
+    private WorkerThread firstBusyWorkerOtherThan(Thread thread) {
+        for (WorkerThread wt : busyWorkers) {
+            if (wt != thread) {
+                return wt;
+            }
+        }
+        return null;
+    }
+
     /**
      * <p>
      * Run the given <code>Runnable</code> object in the next available
@@ -359,8 +376,10 @@ public class QtasksThreadPool implements ThreadPool {
      * thread.
      * </p>
      *
-     * @param runnable
-     *          the <code>Runnable</code> to be added.
+     * @param runnable the <code>Runnable</code> to be added.
+     * @return <code>false</code> if the Runnable is <code>null</code> or the
+     * pool was not <code>initialize()</code>d, <code>true</code>
+     * otherwise.
      */
     public boolean runInThread(Runnable runnable) {
         if (runnable == null) {
@@ -368,6 +387,11 @@ public class QtasksThreadPool implements ThreadPool {
         }
 
         synchronized (nextRunnableLock) {
+
+            if (workers == null) {
+                // not initialized: there is no worker to wait for
+                return false;
+            }
 
             handoffPending = true;
 
@@ -400,9 +424,9 @@ public class QtasksThreadPool implements ThreadPool {
     }
 
     public int blockForAvailableThreads() {
-        synchronized(nextRunnableLock) {
+        synchronized (nextRunnableLock) {
 
-            while((availWorkers.size() < 1 || handoffPending) && !isShutdown) {
+            while ((availWorkers.size() < 1 || handoffPending) && !isShutdown) {
                 try {
                     nextRunnableLock.wait(500);
                 } catch (InterruptedException ignore) {
@@ -414,8 +438,8 @@ public class QtasksThreadPool implements ThreadPool {
     }
 
     private void makeAvailable(WorkerThread wt) {
-        synchronized(nextRunnableLock) {
-            if(!isShutdown) {
+        synchronized (nextRunnableLock) {
+            if (!isShutdown) {
                 availWorkers.add(wt);
             }
             busyWorkers.remove(wt);
@@ -424,7 +448,7 @@ public class QtasksThreadPool implements ThreadPool {
     }
 
     private void clearFromBusyWorkersList(WorkerThread wt) {
-        synchronized(nextRunnableLock) {
+        synchronized (nextRunnableLock) {
             busyWorkers.remove(wt);
             nextRunnableLock.notifyAll();
         }
@@ -481,7 +505,7 @@ public class QtasksThreadPool implements ThreadPool {
             super(threadGroup, name);
             this.tp = tp;
             this.runnable = runnable;
-            if(runnable != null)
+            if (runnable != null)
                 runOnce = true;
             setPriority(prio);
         }
@@ -496,13 +520,27 @@ public class QtasksThreadPool implements ThreadPool {
         }
 
         void run(Runnable newRunnable) {
-            synchronized(lock) {
-                if(runnable != null) {
+            synchronized (lock) {
+                if (runnable != null) {
                     throw new IllegalStateException("Already running a Runnable!");
                 }
 
                 runnable = newRunnable;
                 lock.notifyAll();
+            }
+        }
+
+        /**
+         * <p>
+         * Whether a Runnable was handed over and is not executed yet. Has to
+         * be checked after the shutdown flag: hand-over and shutdown are
+         * serialized by the pool, so once the flag is seen no new Runnable
+         * can arrive.
+         * </p>
+         */
+        private boolean hasRunnable() {
+            synchronized (lock) {
+                return runnable != null;
             }
         }
 
@@ -515,9 +553,12 @@ public class QtasksThreadPool implements ThreadPool {
         public void run() {
             boolean ran = false;
 
-            while (run.get()) {
+            // A runnable may have been handed over right before shutdown() was
+            // signalled; it must still be executed, otherwise it is lost and
+            // this worker stays in the busy list forever.
+            while (run.get() || hasRunnable()) {
                 try {
-                    synchronized(lock) {
+                    synchronized (lock) {
                         while (runnable == null && run.get()) {
                             lock.wait(500);
                         }
@@ -531,29 +572,29 @@ public class QtasksThreadPool implements ThreadPool {
                     // do nothing (loop will terminate if shutdown() was called
                     try {
                         getLog().error("Worker thread was interrupt()'ed.", unblock);
-                    } catch(Exception e) {
+                    } catch (Exception e) {
                         // ignore to help with a tomcat glitch
                     }
                 } catch (Throwable exceptionInRunnable) {
                     try {
                         getLog().error("Error while executing the Runnable: ",
                                 exceptionInRunnable);
-                    } catch(Exception e) {
+                    } catch (Exception e) {
                         // ignore to help with a tomcat glitch
                     }
                 } finally {
-                    synchronized(lock) {
+                    synchronized (lock) {
                         runnable = null;
                     }
                     // repair the thread in case the runnable mucked it up...
-                    if(getPriority() != tp.getThreadPriority()) {
+                    if (getPriority() != tp.getThreadPriority()) {
                         setPriority(tp.getThreadPriority());
                     }
 
                     if (runOnce) {
                         run.set(false);
                         clearFromBusyWorkersList(this);
-                    } else if(ran) {
+                    } else if (ran) {
                         ran = false;
                         makeAvailable(this);
                     }
@@ -564,7 +605,7 @@ public class QtasksThreadPool implements ThreadPool {
             //if (log.isDebugEnabled())
             try {
                 getLog().debug("WorkerThread is shut down.");
-            } catch(Exception e) {
+            } catch (Exception e) {
                 // ignore to help with a tomcat glitch
             }
         }

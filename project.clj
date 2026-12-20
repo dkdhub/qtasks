@@ -1,7 +1,7 @@
-(defproject com.dkdhub/qtasks "1.0.1"
+(defproject com.dkdhub/qtasks "1.1.0"
   :description "DKD Quartz Library for Clojure"
   :url "http://dkdhub.com"
-  :license {:name "Dual MIT & Proprietary"}
+  :license {:name "MIT"}
   :dependencies [[org.quartz-scheduler/quartz "2.5.2"]
                  [org.quartz-scheduler/quartz-jobs "2.5.2"]
                  [prismatic/plumbing "0.6.0"]
